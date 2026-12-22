@@ -124,6 +124,25 @@ export function deleteThread(threadId: string): Promise<void> {
   return request(`/threads/${encodeURIComponent(threadId)}`, { method: "DELETE" });
 }
 
+export async function exportThread(
+  threadId: string,
+  format: "markdown" | "json",
+): Promise<void> {
+  const response = await checkedFetch(
+    `/threads/${encodeURIComponent(threadId)}/export?format=${format}`,
+  );
+  if (!response.ok) throw await errorFromResponse(response);
+
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `thread-${threadId}.${format === "markdown" ? "md" : "json"}`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function putFeedback(messageId: string, payload: FeedbackUpsert): Promise<Feedback> {
   return request(`/messages/${encodeURIComponent(messageId)}/feedback`, {
     method: "PUT",

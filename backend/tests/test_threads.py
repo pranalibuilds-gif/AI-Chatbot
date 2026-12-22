@@ -166,6 +166,79 @@ async def test_thread_detail_returns_messages_in_stable_ascending_order(
 
 
 @pytest.mark.asyncio
+async def test_thread_export_includes_messages_timestamps_and_feedback(
+    api_app: FastAPI,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    created = await client.post("/api/v1/threads", json={"title": "Export me"})
+    thread_id = UUID(created.json()["id"])
+    timestamp = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+    assistant_message = Message(
+        thread_id=thread_id,
+        role="assistant",
+        content="An answer",
+        created_at=timestamp,
+    )
+    async with session_factory() as session:
+        session.add_all(
+            [
+                Message(
+                    thread_id=thread_id,
+                    role="user",
+                    content="A question",
+                    created_at=timestamp,
+                ),
+                assistant_message,
+            ]
+        )
+        await session.flush()
+        session.add(
+            MessageFeedback(
+                user_id=api_app.state.current_user.id,
+                message_id=assistant_message.id,
+                rating=1,
+                comment="Helpful",
+            )
+        )
+        await session.commit()
+
+    json_response = await client.get(
+        f"/api/v1/threads/{thread_id}/export?format=json"
+    )
+    markdown_response = await client.get(
+        f"/api/v1/threads/{thread_id}/export?format=markdown"
+    )
+    invalid_format_response = await client.get(
+        f"/api/v1/threads/{thread_id}/export?format=xml"
+    )
+
+    assert json_response.status_code == 200
+    assert json_response.headers["content-type"] == "application/json"
+    assert json_response.headers["content-disposition"].endswith(
+        f'filename="thread-{thread_id}.json"'
+    )
+    json_export = json_response.json()
+    assert json_export["title"] == "Export me"
+    assistant_export = next(
+        message for message in json_export["messages"] if message["role"] == "assistant"
+    )
+    exported_timestamp = assistant_export["created_at"]
+    assert datetime.fromisoformat(exported_timestamp).replace(tzinfo=UTC) == timestamp
+    assert assistant_export["feedback"]["rating"] == 1
+    assert assistant_export["feedback"]["comment"] == "Helpful"
+
+    assert markdown_response.status_code == 200
+    assert markdown_response.headers["content-type"] == "text/markdown; charset=utf-8"
+    assert f'filename="thread-{thread_id}.md"' in markdown_response.headers["content-disposition"]
+    assert "# Export me" in markdown_response.text
+    assert f"## Assistant - {exported_timestamp}" in markdown_response.text
+    assert "Rating: +1" in markdown_response.text
+    assert "Feedback: Helpful" in markdown_response.text
+    assert invalid_format_response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_get_patch_and_delete_hide_another_users_thread(
     api_app: FastAPI,
     client: httpx.AsyncClient,
@@ -180,6 +253,9 @@ async def test_get_patch_and_delete_hide_another_users_thread(
 
     api_app.state.current_user = CurrentUser(id=uuid4(), email=None, role="authenticated")
     read_response = await client.get(f"/api/v1/threads/{thread_id}")
+    export_response = await client.get(
+        f"/api/v1/threads/{thread_id}/export?format=json"
+    )
     missing_response = await client.get(f"/api/v1/threads/{uuid4()}")
     patch_response = await client.patch(
         f"/api/v1/threads/{thread_id}",
@@ -188,6 +264,7 @@ async def test_get_patch_and_delete_hide_another_users_thread(
     delete_response = await client.delete(f"/api/v1/threads/{thread_id}")
 
     assert read_response.status_code == 404
+    assert export_response.status_code == 404
     assert missing_response.status_code == 404
     assert patch_response.status_code == 404
     assert delete_response.status_code == 404

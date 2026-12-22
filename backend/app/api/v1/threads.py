@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -58,6 +58,57 @@ async def get_thread(
         return await get_thread_detail(db, current_user.id, thread_id)
     except ThreadNotFoundError as error:
         raise _not_found() from error
+
+
+@router.get("/{thread_id}/export")
+async def export_thread(
+    thread_id: UUID,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    format: Annotated[Literal["markdown", "json"], Query()],
+) -> Response:
+    try:
+        thread = await get_thread_detail(db, current_user.id, thread_id)
+    except ThreadNotFoundError as error:
+        raise _not_found() from error
+
+    extension = "md" if format == "markdown" else "json"
+    filename = f"thread-{thread.id}.{extension}"
+    if format == "json":
+        return Response(
+            content=thread.model_dump_json(indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    lines = [
+        f"# {thread.title}",
+        "",
+        f"- Category: {thread.category}",
+        f"- Created: {thread.created_at.isoformat()}",
+        f"- Updated: {thread.updated_at.isoformat()}",
+        "",
+    ]
+    for message in thread.messages:
+        lines.extend(
+            [
+                f"## {message.role.title()} - {message.created_at.isoformat()}",
+                "",
+                message.content,
+                "",
+            ]
+        )
+        if message.feedback is not None:
+            lines.append(f"Rating: {message.feedback.rating:+d}")
+            if message.feedback.comment:
+                lines.append(f"Feedback: {message.feedback.comment}")
+            lines.append("")
+
+    return Response(
+        content="\n".join(lines),
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.patch("/{thread_id}", response_model=ThreadResponse)

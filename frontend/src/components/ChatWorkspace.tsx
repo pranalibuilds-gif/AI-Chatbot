@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Menu, Settings2 } from "lucide-react";
+import { FileJson, FileText, Menu, Settings2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import { useAuthUser } from "@/components/AuthGuard";
@@ -11,6 +11,7 @@ import Sidebar from "@/components/Sidebar";
 import {
   createThread,
   deleteThread,
+  exportThread,
   getPreferences,
   getThreadDetail,
   listThreads,
@@ -147,6 +148,7 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [savingPreferences, setSavingPreferences] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<"markdown" | "json" | null>(null);
   const abortController = useRef<AbortController | null>(null);
   const streamingThreadRef = useRef<string | null>(null);
 
@@ -486,6 +488,21 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
     }
   }
 
+  async function downloadThread(format: "markdown" | "json") {
+    if (!activeThreadId) return;
+    setWorkspaceError("");
+    setExportingFormat(format);
+    try {
+      await exportThread(activeThreadId, format);
+    } catch (caught) {
+      setWorkspaceError(
+        caught instanceof Error ? caught.message : "Could not export this conversation.",
+      );
+    } finally {
+      setExportingFormat(null);
+    }
+  }
+
   async function changeCategory(category: Category) {
     if (!activeThreadId) {
       setDraftCategory(category);
@@ -584,6 +601,26 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
             </div>
           </div>
           <div className="header-actions">
+            <button
+              className="icon-button settings-shortcut"
+              type="button"
+              aria-label="Export conversation as Markdown"
+              title="Export as Markdown"
+              disabled={!selectedThread || loadingThread || streaming || exportingFormat !== null}
+              onClick={() => void downloadThread("markdown")}
+            >
+              <FileText size={18} />
+            </button>
+            <button
+              className="icon-button settings-shortcut"
+              type="button"
+              aria-label="Export conversation as JSON"
+              title="Export as JSON"
+              disabled={!selectedThread || loadingThread || streaming || exportingFormat !== null}
+              onClick={() => void downloadThread("json")}
+            >
+              <FileJson size={18} />
+            </button>
             <label className="sr-only" htmlFor="active-category">
               Conversation style
             </label>

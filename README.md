@@ -28,6 +28,8 @@ in PostgreSQL.
   when the token budget is exceeded, and preserves recent messages verbatim.
 - **Feedback without N+1 reads:** each thread detail loads the current user's
   message feedback in one query; ratings can be upserted or removed.
+- **Thread export:** owners can download a conversation as Markdown or JSON,
+  including message timestamps and their feedback ratings.
 - **API hardening:** per-user chat rate limiting, explicit CORS origins, security
   response headers, and a 64 KiB request-body limit (including chunked bodies).
 - **Safe, responsive client:** Markdown is rendered with `react-markdown` and
@@ -105,6 +107,7 @@ Base path: `/api/v1`. UUIDs in paths are scoped to the authenticated user.
 | `POST` | `/threads` | Create a thread. `title` and `category` are optional; omitted category inherits the user's default. Returns `201`. |
 | `GET` | `/threads?limit=50&offset=0` | List owned threads, newest activity first (`limit` 1–100). |
 | `GET` | `/threads/{thread_id}` | Get an owned thread and ordered messages, including this user's feedback per assistant message. |
+| `GET` | `/threads/{thread_id}/export?format=markdown` | Download an owned thread as Markdown. Use `format=json` for the JSON export; both include message timestamps and feedback. |
 | `PATCH` | `/threads/{thread_id}` | Update a non-empty `title` and/or `category`. |
 | `DELETE` | `/threads/{thread_id}` | Delete an owned thread and its dependent messages/feedback. Returns `204`. |
 | `POST` | `/threads/{thread_id}/messages` | Submit a user message and stream the assistant response as SSE. |

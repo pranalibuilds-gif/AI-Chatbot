@@ -21,6 +21,7 @@ export interface Thread {
   id: string;
   title: string;
   category: Category;
+  preset_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -28,11 +29,31 @@ export interface Thread {
 export interface ThreadCreate {
   title?: string;
   category?: Category;
+  preset_id?: string | null;
 }
 
 export interface ThreadUpdate {
   title?: string;
   category?: Category;
+  preset_id?: string | null;
+}
+
+export interface PromptPreset {
+  id: string;
+  name: string;
+  system_prompt: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PromptPresetCreate {
+  name: string;
+  system_prompt: string;
+}
+
+export interface PromptPresetUpdate {
+  name?: string;
+  system_prompt?: string;
 }
 
 export interface Feedback {

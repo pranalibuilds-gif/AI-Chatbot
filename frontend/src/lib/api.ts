@@ -5,6 +5,9 @@ import type {
   FeedbackUpsert,
   Preferences,
   PreferencesUpdate,
+  PromptPreset,
+  PromptPresetCreate,
+  PromptPresetUpdate,
   SSEEvent,
   Thread,
   ThreadCreate,
@@ -103,6 +106,28 @@ export function patchPreferences(payload: PreferencesUpdate): Promise<Preference
 
 export function listThreads(): Promise<Thread[]> {
   return request("/threads");
+}
+
+export function listPresets(): Promise<PromptPreset[]> {
+  return request("/presets");
+}
+
+export function createPreset(payload: PromptPresetCreate): Promise<PromptPreset> {
+  return request("/presets", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function patchPreset(
+  presetId: string,
+  payload: PromptPresetUpdate,
+): Promise<PromptPreset> {
+  return request(`/presets/${encodeURIComponent(presetId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePreset(presetId: string): Promise<void> {
+  return request(`/presets/${encodeURIComponent(presetId)}`, { method: "DELETE" });
 }
 
 export function createThread(payload: ThreadCreate = {}): Promise<Thread> {

@@ -6,6 +6,7 @@ from slowapi.errors import RateLimitExceeded
 from app.api.v1.chat import router as chat_router
 from app.api.v1.feedback import router as feedback_router
 from app.api.v1.preferences import router as preferences_router
+from app.api.v1.presets import router as presets_router
 from app.api.v1.threads import router as threads_router
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import limiter
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_v1.include_router(chat_router)
     api_v1.include_router(feedback_router)
     api_v1.include_router(preferences_router)
+    api_v1.include_router(presets_router)
     api_v1.include_router(threads_router)
     application.include_router(api_v1)
 

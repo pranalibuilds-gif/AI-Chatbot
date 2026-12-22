@@ -9,12 +9,16 @@ import ChatWindow from "@/components/ChatWindow";
 import SettingsModal from "@/components/SettingsModal";
 import Sidebar from "@/components/Sidebar";
 import {
+  createPreset,
   createThread,
+  deletePreset,
   deleteThread,
   exportThread,
   getPreferences,
   getThreadDetail,
+  listPresets,
   listThreads,
+  patchPreset,
   patchPreferences,
   patchThread,
   streamMessage,
@@ -33,6 +37,8 @@ import type {
   Message,
   Preferences,
   PreferencesUpdate,
+  PromptPreset,
+  PromptPresetCreate,
   SSEEvent,
   Thread,
 } from "@/types/api";
@@ -140,6 +146,8 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
     value: Preferences;
   } | null>(null);
   const [draftCategory, setDraftCategory] = useState<Category | null>(null);
+  const [draftPresetId, setDraftPresetId] = useState<string | null>(null);
+  const [presets, setPresets] = useState<PromptPreset[]>([]);
   const [streamThreadId, setStreamThreadId] = useState<string | null>(null);
   const [streamContent, setStreamContent] = useState("");
   const [retryState, setRetryState] = useState<RetryRequest | null>(null);
@@ -228,6 +236,17 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
         if (active) {
           setWorkspaceError(
             caught instanceof Error ? caught.message : "Could not load conversations.",
+          );
+        }
+      });
+    void listPresets()
+      .then((loaded) => {
+        if (active) setPresets(loaded);
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setWorkspaceError(
+            caught instanceof Error ? caught.message : "Could not load prompt presets.",
           );
         }
       });
@@ -403,6 +422,7 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
       if (!threadId) {
         const created = await createThread({
           category: draftCategory ?? preferences.default_category,
+          preset_id: draftPresetId,
         });
         threadId = created.id;
         setThreads((current) => [created, ...current]);
@@ -447,6 +467,8 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
         ? preferences.default_category
         : draftCategory ?? preferences.default_category;
       const created = await createThread({ category });
+      setDraftCategory(null);
+      setDraftPresetId(null);
       setThreads((current) => [created, ...current]);
       setLocalThreadId(created.id);
       router.push(`/chat/${created.id}`);
@@ -503,13 +525,35 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
     }
   }
 
-  async function changeCategory(category: Category) {
+  async function changeConversationStyle(value: string) {
+    if (value.startsWith("preset:")) {
+      const presetId = value.slice("preset:".length);
+      if (!presets.some((preset) => preset.id === presetId)) return;
+      if (!activeThreadId) {
+        setDraftPresetId(presetId);
+        return;
+      }
+      try {
+        const updated = await patchThread(activeThreadId, { preset_id: presetId });
+        setThreads((current) =>
+          current.map((thread) => (thread.id === activeThreadId ? updated : thread)),
+        );
+      } catch (caught) {
+        setWorkspaceError(
+          caught instanceof Error ? caught.message : "Could not change the conversation style.",
+        );
+      }
+      return;
+    }
+
+    const category = value.slice("category:".length) as Category;
     if (!activeThreadId) {
+      setDraftPresetId(null);
       setDraftCategory(category);
       return;
     }
     try {
-      const updated = await patchThread(activeThreadId, { category });
+      const updated = await patchThread(activeThreadId, { category, preset_id: null });
       setThreads((current) =>
         current.map((thread) => (thread.id === activeThreadId ? updated : thread)),
       );
@@ -518,6 +562,31 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
         caught instanceof Error ? caught.message : "Could not change the conversation style.",
       );
     }
+  }
+
+  async function addPreset(values: PromptPresetCreate) {
+    const created = await createPreset(values);
+    setPresets((current) => [created, ...current]);
+  }
+
+  async function editPreset(presetId: string, values: PromptPresetCreate) {
+    const updated = await patchPreset(presetId, values);
+    setPresets((current) =>
+      [updated, ...current.filter((preset) => preset.id !== presetId)].sort(
+        (left, right) => right.updated_at.localeCompare(left.updated_at),
+      ),
+    );
+  }
+
+  async function removePreset(presetId: string) {
+    await deletePreset(presetId);
+    setPresets((current) => current.filter((preset) => preset.id !== presetId));
+    setThreads((current) =>
+      current.map((thread) =>
+        thread.preset_id === presetId ? { ...thread, preset_id: null } : thread,
+      ),
+    );
+    if (draftPresetId === presetId) setDraftPresetId(null);
   }
 
   async function savePreferences(values: PreferencesUpdate) {
@@ -565,6 +634,11 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
   const selectedThread = threads.find((thread) => thread.id === activeThreadId);
   const activeCategory =
     selectedThread?.category ?? draftCategory ?? preferences.default_category;
+  const activePresetId = selectedThread ? selectedThread.preset_id : draftPresetId;
+  const activeStyle =
+    activePresetId && presets.some((preset) => preset.id === activePresetId)
+      ? `preset:${activePresetId}`
+      : `category:${activeCategory}`;
 
   return (
     <div className="app-shell">
@@ -627,12 +701,24 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
             <select
               id="active-category"
               className="category-select"
-              value={activeCategory}
-              onChange={(event) => void changeCategory(event.target.value as Category)}
+              value={activeStyle}
+              disabled={loadingThread}
+              onChange={(event) => void changeConversationStyle(event.target.value)}
             >
-              <option value="casual">Casual</option>
-              <option value="professional">Professional</option>
-              <option value="creative">Creative</option>
+              <optgroup label="Built-in styles">
+                <option value="category:casual">Casual</option>
+                <option value="category:professional">Professional</option>
+                <option value="category:creative">Creative</option>
+              </optgroup>
+              {presets.length > 0 && (
+                <optgroup label="Custom presets">
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={`preset:${preset.id}`}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             <button
               className="icon-button settings-shortcut"
@@ -673,9 +759,13 @@ export default function ChatWorkspace({ routeThreadId }: ChatWorkspaceProps) {
       {settingsOpen && (
         <SettingsModal
           preferences={preferences}
+          presets={presets}
           saving={savingPreferences}
           onClose={() => setSettingsOpen(false)}
           onSave={savePreferences}
+          onCreatePreset={addPreset}
+          onUpdatePreset={editPreset}
+          onDeletePreset={removePreset}
         />
       )}
     </div>

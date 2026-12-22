@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.models.message import Message
 from app.models.thread import Thread
@@ -45,9 +46,13 @@ class ChatService:
 
     @staticmethod
     def _thread_statement(user_id: UUID, thread_id: UUID):
-        return select(Thread).where(
-            Thread.id == thread_id,
-            Thread.user_id == user_id,
+        return (
+            select(Thread)
+            .where(
+                Thread.id == thread_id,
+                Thread.user_id == user_id,
+            )
+            .options(joinedload(Thread.preset))
         )
 
     async def _reply_after(self, db: AsyncSession, user_message: Message) -> Message | None:

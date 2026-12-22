@@ -30,6 +30,8 @@ in PostgreSQL.
   message feedback in one query; ratings can be upserted or removed.
 - **Thread export:** owners can download a conversation as Markdown or JSON,
   including message timestamps and their feedback ratings.
+- **Custom prompt presets:** users can save reusable system prompts and bind
+  them to threads; deleting a preset safely restores each thread's built-in style.
 - **API hardening:** per-user chat rate limiting, explicit CORS origins, security
   response headers, and a 64 KiB request-body limit (including chunked bodies).
 - **Safe, responsive client:** Markdown is rendered with `react-markdown` and
@@ -75,19 +77,25 @@ records.
 
 ```text
 user_preferences (user_id PK)
-threads (id PK, user_id, summary, summary_until_message_id)
+prompt_presets (id PK, user_id, name, system_prompt)
+threads (id PK, user_id, preset_id FK, summary, summary_until_message_id)
   └── messages (id PK, thread_id FK, idempotency_key, reply_to_message_id)
         └── message_feedback (id PK, message_id FK, user_id, rating, comment)
 ```
 
 - `user_preferences` stores the assistant name, theme, and default category.
-- `threads` stores the persona category and rolling summary watermark.
+- `prompt_presets` stores user-owned custom system prompts. Thread assignment is
+  optional and deletion sets `threads.preset_id` to null.
+- `threads` stores the built-in persona category, optional prompt preset, and
+  rolling summary watermark. A bound custom prompt takes precedence over the
+  built-in category while generating replies.
 - `messages` stores user/assistant turns. A partial unique index on
   `reply_to_message_id` limits a user turn to one persisted assistant reply.
 - `message_feedback` has a unique `(user_id, message_id)` pair and permits only
   ratings `1` and `-1`.
 - The initial migration creates the schema; `4f61ad8c25b0` adds the reply link,
-  assistant-role constraint, and partial unique index.
+  assistant-role constraint, and partial unique index; `9a1f2c7d4b8e` adds
+  prompt presets and optional thread bindings.
 
 ## API reference
 
@@ -104,11 +112,15 @@ Base path: `/api/v1`. UUIDs in paths are scoped to the authenticated user.
 | `GET` | `/health` | Process health check; returns `{"status":"ok"}`. Does not probe the database or Gemini. |
 | `GET` | `/preferences` | Get or initialize the current user's preferences. |
 | `PATCH` | `/preferences` | Update one or more of `bot_name`, `theme`, `default_category`; null/empty updates are rejected. |
-| `POST` | `/threads` | Create a thread. `title` and `category` are optional; omitted category inherits the user's default. Returns `201`. |
+| `POST` | `/presets` | Create an owned system-prompt preset (`name` up to 80 and `system_prompt` up to 4000 characters). Returns `201`. |
+| `GET` | `/presets` | List owned presets, newest updates first. |
+| `PATCH` | `/presets/{preset_id}` | Update an owned preset's name and/or system prompt. |
+| `DELETE` | `/presets/{preset_id}` | Delete an owned preset; bound threads fall back to their built-in category. Returns `204`. |
+| `POST` | `/threads` | Create a thread. `title`, `category`, and `preset_id` are optional; omitted category inherits the user's default. A foreign or missing preset returns `404`. Returns `201`. |
 | `GET` | `/threads?limit=50&offset=0` | List owned threads, newest activity first (`limit` 1–100). |
 | `GET` | `/threads/{thread_id}` | Get an owned thread and ordered messages, including this user's feedback per assistant message. |
 | `GET` | `/threads/{thread_id}/export?format=markdown` | Download an owned thread as Markdown. Use `format=json` for the JSON export; both include message timestamps and feedback. |
-| `PATCH` | `/threads/{thread_id}` | Update a non-empty `title` and/or `category`. |
+| `PATCH` | `/threads/{thread_id}` | Update a non-empty `title`, `category`, and/or optional `preset_id`; set `preset_id` to null to unbind a preset. |
 | `DELETE` | `/threads/{thread_id}` | Delete an owned thread and its dependent messages/feedback. Returns `204`. |
 | `POST` | `/threads/{thread_id}/messages` | Submit a user message and stream the assistant response as SSE. |
 | `PUT` | `/messages/{message_id}/feedback` | Upsert a rating (`1` or `-1`) and optional comment (up to 1000 characters) for an owned assistant message. |

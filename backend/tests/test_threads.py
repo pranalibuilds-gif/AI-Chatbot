@@ -10,6 +10,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.deps import get_current_user, get_db
+from app.api.v1.presets import router as presets_router
 from app.api.v1.threads import router as threads_router
 from app.core.prompts import SYSTEM_PROMPTS, get_system_prompt
 from app.core.security import CurrentUser
@@ -42,6 +43,7 @@ async def api_app(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[FastAPI]:
     application = FastAPI()
+    application.include_router(presets_router, prefix="/api/v1")
     application.include_router(threads_router, prefix="/api/v1")
     application.state.current_user = CurrentUser(id=uuid4(), email=None, role="authenticated")
 
@@ -96,6 +98,86 @@ async def test_create_thread_defaults_to_casual_without_preferences(
 
     assert response.status_code == 201
     assert response.json()["category"] == "casual"
+
+
+@pytest.mark.asyncio
+async def test_preset_crud_normalizes_text_and_is_owner_scoped(
+    api_app: FastAPI,
+    client: httpx.AsyncClient,
+) -> None:
+    created = await client.post(
+        "/api/v1/presets",
+        json={"name": "  Tutor  ", "system_prompt": "  Explain clearly.  "},
+    )
+
+    assert created.status_code == 201
+    preset = created.json()
+    assert preset["name"] == "Tutor"
+    assert preset["system_prompt"] == "Explain clearly."
+    assert [item["id"] for item in (await client.get("/api/v1/presets")).json()] == [
+        preset["id"]
+    ]
+
+    updated = await client.patch(
+        f"/api/v1/presets/{preset['id']}",
+        json={"name": "  Patient tutor "},
+    )
+    blank = await client.post(
+        "/api/v1/presets",
+        json={"name": " ", "system_prompt": "Instructions"},
+    )
+    empty_patch = await client.patch(f"/api/v1/presets/{preset['id']}", json={})
+
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "Patient tutor"
+    assert blank.status_code == 422
+    assert empty_patch.status_code == 422
+
+    api_app.state.current_user = CurrentUser(id=uuid4(), email=None, role="authenticated")
+    assert (await client.get("/api/v1/presets")).json() == []
+    missing_patch = await client.patch(
+        f"/api/v1/presets/{preset['id']}",
+        json={"name": "Other"},
+    )
+    assert (await client.delete(f"/api/v1/presets/{preset['id']}")).status_code == 404
+    assert missing_patch.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_thread_preset_binding_is_owner_scoped_and_nullable(
+    api_app: FastAPI,
+    client: httpx.AsyncClient,
+) -> None:
+    created_preset = await client.post(
+        "/api/v1/presets",
+        json={"name": "Writer", "system_prompt": "Write concisely."},
+    )
+    preset_id = created_preset.json()["id"]
+    thread = await client.post("/api/v1/threads", json={})
+    thread_id = thread.json()["id"]
+
+    bound = await client.patch(
+        f"/api/v1/threads/{thread_id}",
+        json={"preset_id": preset_id},
+    )
+    unbound = await client.patch(
+        f"/api/v1/threads/{thread_id}",
+        json={"preset_id": None},
+    )
+    assert bound.status_code == 200
+    assert bound.json()["preset_id"] == preset_id
+    assert unbound.status_code == 200
+    assert unbound.json()["preset_id"] is None
+
+    api_app.state.current_user = CurrentUser(id=uuid4(), email=None, role="authenticated")
+    foreign_create = await client.post("/api/v1/threads", json={"preset_id": preset_id})
+    foreign_bind = await client.patch(
+        f"/api/v1/threads/{thread_id}",
+        json={"preset_id": preset_id},
+    )
+
+    assert foreign_create.status_code == 404
+    assert foreign_bind.status_code == 404
 
 
 @pytest.mark.asyncio

@@ -15,6 +15,7 @@ class ThreadCreate(BaseModel):
 
     title: str = Field(default="New Chat", min_length=1, max_length=120)
     category: ThreadCategory | None = None
+    preset_id: UUID | None = None
 
     @field_validator("title", mode="before")
     @classmethod
@@ -32,6 +33,7 @@ class ThreadUpdate(BaseModel):
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
     category: ThreadCategory | None = None
+    preset_id: UUID | None = None
 
     @field_validator("title")
     @classmethod
@@ -45,7 +47,7 @@ class ThreadUpdate(BaseModel):
         if not self.model_fields_set:
             raise ValueError("at least one field must be provided")
         for field_name in self.model_fields_set:
-            if getattr(self, field_name) is None:
+            if field_name != "preset_id" and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null")
         return self
 
@@ -67,6 +69,7 @@ class ThreadResponse(BaseModel):
     id: UUID
     title: str
     category: ThreadCategory
+    preset_id: UUID | None
     created_at: datetime
     updated_at: datetime
 

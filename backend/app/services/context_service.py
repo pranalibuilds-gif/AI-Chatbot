@@ -58,7 +58,12 @@ class ContextAssemblyService:
 
     async def assemble(self, thread: Thread, all_messages: list[Message]) -> AssembledContext:
         messages = self._slice_after_watermark(thread, all_messages)
-        system_prompt = get_system_prompt(thread.category)
+        preset = thread.preset
+        system_prompt = (
+            preset.system_prompt
+            if preset is not None and preset.user_id == thread.user_id
+            else get_system_prompt(thread.category)
+        )
         system_instruction = self._with_summary(system_prompt, thread.summary)
 
         if (

@@ -13,6 +13,7 @@ from app.schemas.thread import (
     ThreadResponse,
     ThreadUpdate,
 )
+from app.services.preset_service import PresetNotFoundError
 from app.services.thread_service import (
     ThreadNotFoundError,
     create_thread,
@@ -35,7 +36,10 @@ async def post_thread(
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Thread:
-    return await create_thread(db, current_user.id, payload)
+    try:
+        return await create_thread(db, current_user.id, payload)
+    except PresetNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Preset not found") from error
 
 
 @router.get("", response_model=list[ThreadResponse])
@@ -122,6 +126,8 @@ async def patch_thread(
         return await update_thread(db, current_user.id, thread_id, payload)
     except ThreadNotFoundError as error:
         raise _not_found() from error
+    except PresetNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Preset not found") from error
 
 
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api.deps import get_current_user, get_db
 from app.api.v1.chat import get_chat_service
 from app.api.v1.chat import router as chat_router
+from app.api.v1.presets import router as presets_router
 from app.api.v1.threads import router as threads_router
+from app.core.prompts import get_system_prompt
 from app.core.rate_limit import limiter
 from app.core.security import CurrentUser
 from app.db.base import Base
@@ -80,6 +82,7 @@ async def api_app(
     previous_rate_limit_state = limiter.enabled
     limiter.enabled = False
     application = FastAPI()
+    application.include_router(presets_router, prefix="/api/v1")
     application.include_router(threads_router, prefix="/api/v1")
     application.include_router(chat_router, prefix="/api/v1")
     application.state.current_user = CurrentUser(id=uuid4(), email=None, role="authenticated")
@@ -184,6 +187,45 @@ async def test_happy_path_stream_persists_both_messages_and_sets_sse_headers(
     assert history.json()["messages"][1]["id"] == assistant_id
     async with session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(Message)) == 2
+
+
+@pytest.mark.asyncio
+async def test_custom_preset_context_falls_back_to_category_after_preset_deletion(
+    api_app: FastAPI,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    fake = FakeGeminiService()
+    use_fake_gemini(api_app, fake)
+    created_preset = await client.post(
+        "/api/v1/presets",
+        json={"name": "Concise", "system_prompt": "Answer in one short sentence."},
+    )
+    preset_id = created_preset.json()["id"]
+    created_thread = await client.post(
+        "/api/v1/threads",
+        json={"category": "professional", "preset_id": preset_id},
+    )
+    thread_id = created_thread.json()["id"]
+
+    await client.post(
+        f"/api/v1/threads/{thread_id}/messages",
+        json={"content": "First question", "idempotency_key": "custom-preset-turn"},
+    )
+    deleted = await client.delete(f"/api/v1/presets/{preset_id}")
+    async with session_factory() as session:
+        thread = await session.get(Thread, UUID(thread_id))
+        assert thread is not None
+        assert thread.preset_id is None
+
+    await client.post(
+        f"/api/v1/threads/{thread_id}/messages",
+        json={"content": "Second question", "idempotency_key": "fallback-turn"},
+    )
+
+    assert deleted.status_code == 204
+    assert fake.system_instructions[0] == "Answer in one short sentence."
+    assert fake.system_instructions[1] == get_system_prompt("professional")
 
 
 @pytest.mark.asyncio

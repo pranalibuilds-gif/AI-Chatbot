@@ -15,6 +15,7 @@ from app.schemas.thread import (
     ThreadResponse,
     ThreadUpdate,
 )
+from app.services.preset_service import get_owned_preset
 
 
 class ThreadNotFoundError(Exception):
@@ -22,12 +23,20 @@ class ThreadNotFoundError(Exception):
 
 
 async def create_thread(db: AsyncSession, user_id: UUID, payload: ThreadCreate) -> Thread:
+    if payload.preset_id is not None:
+        await get_owned_preset(db, user_id, payload.preset_id)
+
     category = payload.category
     if category is None:
         preferences = await db.get(UserPreference, user_id)
         category = preferences.default_category if preferences is not None else "casual"
 
-    thread = Thread(user_id=user_id, title=payload.title, category=category)
+    thread = Thread(
+        user_id=user_id,
+        title=payload.title,
+        category=category,
+        preset_id=payload.preset_id,
+    )
     db.add(thread)
     await db.commit()
     await db.refresh(thread)
@@ -111,6 +120,9 @@ async def update_thread(
     thread = result.scalar_one_or_none()
     if thread is None:
         raise ThreadNotFoundError
+
+    if payload.preset_id is not None:
+        await get_owned_preset(db, user_id, payload.preset_id)
 
     for field_name, value in payload.model_dump(exclude_unset=True).items():
         setattr(thread, field_name, value)
